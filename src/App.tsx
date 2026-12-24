@@ -7,6 +7,7 @@ import { BackendSettings } from './components/BackendSettings';
 import { TemplateGallery } from './components/TemplateGallery';
 import { VisualDesigner } from './components/VisualDesigner';
 import { DevOpsSettings } from './components/DevOpsSettings';
+import { PlanPreview } from './components/PlanPreview';
 import { About } from './components/About';
 import { SecurityReport } from './components/SecurityReport';
 import { Layout as LayoutIcon, Settings as SettingsIcon } from 'lucide-react';
@@ -26,6 +27,7 @@ function App() {
   const [showBackend, setShowBackend] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showDevOps, setShowDevOps] = useState(false);
+  const [showPlan, setShowPlan] = useState(false);
   const [showSecurity, setShowSecurity] = useState(false);
   const [viewMode, setViewMode] = useState<'form' | 'visual'>('visual');
 
@@ -44,6 +46,7 @@ function App() {
         onOpenBackend={() => setShowBackend(true)}
         onOpenTemplates={() => setShowTemplates(true)}
         onOpenDevOps={() => setShowDevOps(true)}
+        onOpenPlan={() => setShowPlan(true)}
       />
 
       {showAbout && (
@@ -67,6 +70,12 @@ function App() {
       {showDevOps && (
         <div className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <DevOpsSettings onClose={() => setShowDevOps(false)} />
+        </div>
+      )}
+
+      {showPlan && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <PlanPreview onClose={() => setShowPlan(false)} />
         </div>
       )}
 

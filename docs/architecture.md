@@ -12,6 +12,7 @@ Browser SPA (React 19 + TypeScript)
   ├─ Configuration Form (resource properties)
   ├─ Code Preview (HCL / Pulumi TS / Helm YAML)
   ├─ Security Scanner (static analysis)
+  ├─ Plan Preview (baseline diff)
   ├─ AI Copilot (DeepSeek / OpenAI)
   └─ Zustand Store (persisted state)
 ```
@@ -24,6 +25,7 @@ Browser SPA (React 19 + TypeScript)
 
 Zustand store with `persist` middleware (localStorage):
 - `resources: Resource[]` — canvas nodes with type, name, properties, position
+- `baselineResources: Resource[] | null` — deep-copied snapshot taken by Plan Preview; `null` until a baseline is captured
 - `selectedResourceId: string | null` — current form context
 - `providerSettings: AllProviderSettings` — per-provider config (regions, credentials)
 - `backend: BackendConfig | null` — remote state backend config
@@ -63,8 +65,21 @@ Provider/resource schemas are defined in `src/data/providers.ts` and `src/data/t
 | `pulumiGenerator.ts` | Pulumi TypeScript | `generatePulumiFiles()` |
 | `helmGenerator.ts` | Helm Chart YAML | `generateHelmFiles()` |
 | `hclParser.ts` | Reverse import | `parseHCL()` — converts existing `.tf` to resources |
+| `planDiff.ts` | Plan preview | `computePlanDiff()`, `formatPlanText()`, `formatPlanMarkdown()` |
 
 All generators accept `Resource[]` + provider settings + optional backend/devops config and return `TerraformFile[]` (filename + content pairs).
+
+### Plan Preview (`src/utils/planDiff.ts`)
+
+Client-side diff between a captured baseline (the "state") and the current design:
+
+- `cloneResources()` deep-copies resources so later edits do not mutate the baseline.
+- `computePlanDiff(baseline, current)` matches resources by Terraform address (`type.name`, or `module.name` for modules). Resources only in the current design are `create`; only in the baseline are `delete`; resources present in both with different properties are `update` with per-attribute `before`/`after` values.
+- Matching is Terraform-shaped: renaming a resource reports a destroy plus a create, while re-imported designs (new resource IDs, same address) still diff as updates. When several resources share an address, stable IDs pair first and the rest pair in order.
+- Attribute comparison ignores object key order and canvas position, but detects array reordering and added/removed attributes. Values are rendered as JSON-style literals; nested values stay compact.
+- `formatPlanText()` renders Terraform-style output (`+`, `~`, `-` blocks plus the `Plan: X to add, Y to change, Z to destroy.` line); `formatPlanMarkdown()` renders a compact table for pull request comments.
+
+Limitations: the SPA has no provider plugins or credentials, so no provider calls are made and replacement/force-new semantics, computed attributes, and drift against real cloud state are not evaluated. The preview is a design-vs-baseline diff, not a substitute for `terraform plan` in CI.
 
 ### Security Scanner (`src/utils/securityScanner.ts`)
 
@@ -104,6 +119,8 @@ CodePreview re-runs generator → HCL / Pulumi / Helm
   ↓
 Security Scanner analyzes → findings displayed in SecurityReport modal
   ↓
+Plan Preview compares current resources with baselineResources → create/update/delete list + plan output
+  ↓
 User downloads code or exports as ZIP (jszip)
 ```
 
@@ -117,6 +134,7 @@ User downloads code or exports as ZIP (jszip)
 - `ConfigurationForm.tsx` — property editor for selected resource
 - `CodePreview.tsx` — tabbed code viewer with syntax highlighting (react-syntax-highlighter)
 - `SecurityReport.tsx` — scanner findings modal
+- `PlanPreview.tsx` — baseline capture, change summary, plan output, copy/download
 - `AICopilot.tsx` — chat interface for AI-assisted design
 - `TemplateGallery.tsx` — pre-built infrastructure blueprints
 - `BackendSettings.tsx` — remote state backend config
@@ -169,10 +187,12 @@ Coverage thresholds (70% statements/lines/functions, 60% branches) enforced in `
 4. **Add security rule**: Extend `scanResources()` in `securityScanner.ts` with new check returning `SecurityFinding`
 5. **Add template**: Define in `src/data/templates.ts:ARCHITECTURE_TEMPLATES` with resource list
 6. **Add AI provider**: Extend `AIProvider` type, add API integration in `AICopilot.tsx`
+7. **Add plan output format**: Extend `src/utils/planDiff.ts` alongside `formatPlanText()` / `formatPlanMarkdown()`
 
 ## Security Notes
 
 - Sensitive fields (passwords, tokens, API keys) are never persisted to localStorage
+- The Plan Preview baseline snapshot is persisted with the rest of the design in localStorage; it holds no provider credentials or AI keys
 - CSP headers configured in `nginx.conf` restrict external resources
 - Docker container runs as non-root user (`appuser:appgroup`)
 - Healthcheck on `:8080` every 30s

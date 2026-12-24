@@ -3,6 +3,7 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { v4 as uuidv4 } from 'uuid';
 import type { Resource, ResourceType, ResourceSchema, ProviderType, ProviderSettings, AllProviderSettings, BackendConfig, DevOpsSettings, IaCTool, AISettings } from './types';
 import { PROVIDERS } from './data/providers';
+import { cloneResources } from './utils/planDiff';
 
 import { ARCHITECTURE_TEMPLATES, prepareTemplateResources } from './data/templates';
 
@@ -26,6 +27,8 @@ function stripSensitiveProviderSettings(settings: AllProviderSettings): AllProvi
 
 interface TerraformState {
   resources: Resource[];
+  /** Snapshot used by the plan preview to compute create/update/delete changes. */
+  baselineResources: Resource[] | null;
   selectedResourceId: string | null;
   providerSettings: AllProviderSettings;
   backend: BackendConfig | null;
@@ -47,12 +50,15 @@ interface TerraformState {
   toggleTheme: () => void;
   updateAISettings: (settings: Partial<AISettings>) => void;
   setResources: (resources: Resource[]) => void;
+  captureBaseline: () => void;
+  clearBaseline: () => void;
 }
 
 export const useTerraformStore = create<TerraformState>()(
   persist(
     (set) => ({
       resources: [],
+      baselineResources: null,
       selectedResourceId: null,
       providerSettings: {
         aws: { region: 'us-east-1' },
@@ -190,6 +196,14 @@ export const useTerraformStore = create<TerraformState>()(
 
       setResources: (resources) => {
         set({ resources, selectedResourceId: resources[0]?.id || null });
+      },
+
+      captureBaseline: () => {
+        set((state) => ({ baselineResources: cloneResources(state.resources) }));
+      },
+
+      clearBaseline: () => {
+        set({ baselineResources: null });
       },
     }),
     {
