@@ -7,12 +7,20 @@ import {
   formatPlanValue,
 } from '../utils/planDiff';
 import type { AttributeChange, PlanAction, PlanTool, ResourceChange } from '../utils/planDiff';
+import JSZip from 'jszip';
+import {
+  PLAN_WORKFLOW_PATH,
+  generatePlanExportFiles,
+  generatePlanPrSummary,
+  generatePlanWorkflow,
+} from '../utils/githubActionsExport';
 import {
   Camera,
   CheckCircle2,
   Copy,
   Download,
   FileText,
+  Github,
   GitCompareArrows,
   Info,
   MinusCircle,
@@ -82,7 +90,8 @@ function ChangeCard({ change }: { change: ResourceChange }) {
 
 export function PlanPreview({ onClose }: PlanPreviewProps) {
   const { resources, baselineResources, iacTool, captureBaseline, clearBaseline } = useTerraformStore();
-  const [copied, setCopied] = useState<'plan' | 'markdown' | null>(null);
+  const [copied, setCopied] = useState<'plan' | 'markdown' | 'workflow' | null>(null);
+  const [ciError, setCiError] = useState<string | null>(null);
 
   const tool: PlanTool = iacTool === 'opentofu' ? 'opentofu' : 'terraform';
   const isTerraformTool = iacTool === 'terraform' || iacTool === 'opentofu';
@@ -92,9 +101,16 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
     [baselineResources, resources],
   );
   const planText = useMemo(() => formatPlanText(diff, { tool }), [diff, tool]);
-  const planMarkdown = useMemo(() => formatPlanMarkdown(diff, { tool }), [diff, tool]);
+  const planSummary = useMemo(
+    () => (isTerraformTool ? generatePlanPrSummary(diff, { tool }) : formatPlanMarkdown(diff, { tool })),
+    [diff, isTerraformTool, tool],
+  );
+  const planWorkflow = useMemo(
+    () => (isTerraformTool ? generatePlanWorkflow({ tool }) : ''),
+    [isTerraformTool, tool],
+  );
 
-  const handleCopy = async (text: string, kind: 'plan' | 'markdown') => {
+  const handleCopy = async (text: string, kind: 'plan' | 'markdown' | 'workflow') => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(kind);
@@ -114,6 +130,26 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
     anchor.click();
     document.body.removeChild(anchor);
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadCiBundle = async () => {
+    setCiError(null);
+    try {
+      const zip = new JSZip();
+      const files = generatePlanExportFiles(diff, { tool });
+      files.forEach((file) => zip.file(file.filename, file.content));
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${tool}-github-actions-plan.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    } catch {
+      setCiError('Could not build the GitHub Actions bundle. Please retry.');
+    }
   };
 
   const summaryItems: { label: string; value: number; color: string }[] = [
@@ -152,7 +188,8 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
             </p>
             {!isTerraformTool && (
               <p className="text-xs text-indigo-700">
-                The diff is computed from the resource model; the rendered plan uses Terraform syntax.
+                The diff is computed from the resource model; the rendered plan uses Terraform syntax. GitHub Actions
+                plan export is available for Terraform and OpenTofu designs.
               </p>
             )}
           </div>
@@ -217,11 +254,11 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
                     {copied === 'plan' ? 'Copied' : 'Copy plan'}
                   </button>
                   <button
-                    onClick={() => handleCopy(planMarkdown, 'markdown')}
+                    onClick={() => handleCopy(planSummary, 'markdown')}
                     className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5"
                   >
                     <FileText className="w-3.5 h-3.5" />
-                    {copied === 'markdown' ? 'Copied' : 'Copy PR markdown'}
+                    {copied === 'markdown' ? 'Copied' : 'Copy PR summary'}
                   </button>
                   <button
                     onClick={handleDownload}
@@ -236,6 +273,42 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
                 {planText}
               </pre>
             </section>
+
+            {isTerraformTool && (
+            <section>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">GitHub Actions export</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => handleCopy(planWorkflow, 'workflow')}
+                    className="px-3 py-1.5 text-xs font-semibold text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-all flex items-center gap-1.5"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copied === 'workflow' ? 'Copied' : 'Copy workflow'}
+                  </button>
+                  <button
+                    onClick={() => void handleDownloadCiBundle()}
+                    className="px-3 py-1.5 text-xs font-semibold text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-50 transition-all flex items-center gap-1.5"
+                  >
+                    <Github className="w-3.5 h-3.5" />
+                    Download CI bundle (.zip)
+                  </button>
+                </div>
+              </div>
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-2">
+                <p>
+                  Export a plan-only pull request workflow at <code>{PLAN_WORKFLOW_PATH}</code> together with a
+                  ready-to-paste plan summary. The workflow runs fmt, init, validate, and plan, updates a sticky PR
+                  comment and the job summary, uploads the text output, and <strong>never applies changes</strong>.
+                </p>
+                <p>
+                  Actions are pinned to commit SHAs. The bundle contains the workflow and <code>plan-summary.md</code>;
+                  the PR summary above is the static design-vs-baseline preview.
+                </p>
+                {ciError && <p className="text-red-600 font-semibold">{ciError}</p>}
+              </div>
+            </section>
+            )}
           </>
         )}
       </div>

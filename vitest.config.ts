@@ -10,7 +10,13 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html', 'lcov'],
-      include: ['src/utils/security.ts', 'src/utils/securityScanner.ts', 'src/utils/planDiff.ts'],
+      include: [
+        'src/utils/security.ts',
+        'src/utils/securityScanner.ts',
+        'src/utils/planDiff.ts',
+        'src/utils/copilotGuardrails.ts',
+        'src/utils/githubActionsExport.ts',
+      ],
       thresholds: {
         perFile: true,
         statements: 70,

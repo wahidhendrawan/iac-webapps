@@ -106,7 +106,7 @@ export function AISettings({ onClose }: AISettingsProps) {
             <div className="mt-6 p-4 bg-amber-50 dark:bg-amber-900/10 rounded-lg border border-amber-100 dark:border-amber-900/20 flex gap-3">
               <Shield className="w-5 h-5 text-amber-600 dark:text-amber-500 flex-shrink-0" />
               <div className="text-sm text-amber-800 dark:text-amber-400">
-                <strong>Privacy Note:</strong> Using external AI providers will send your current infrastructure metadata to their servers for processing.
+                <strong>Privacy Note:</strong> Using external AI providers sends your prompts and conversation history to their servers. Secrets are redacted and prompts are scanned for injection before sending; generated HCL is validated before it can add a resource.
               </div>
             </div>
 
