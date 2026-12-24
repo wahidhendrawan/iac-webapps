@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Cloud, Info, Database, Layout, Rocket, ChevronDown, Sun, Moon, CircleDollarSign, FileUp, RefreshCw } from 'lucide-react';
+import { Cloud, Info, Database, Layout, Rocket, ChevronDown, Sun, Moon, CircleDollarSign, FileUp, RefreshCw, GitCompareArrows } from 'lucide-react';
 import { useTerraformStore } from '../store';
 import { calculateTotalCost } from '../data/pricing';
 import { parseHCL } from '../utils/hclParser';
@@ -10,9 +10,10 @@ interface HeaderProps {
   onOpenBackend: () => void;
   onOpenTemplates: () => void;
   onOpenDevOps: () => void;
+  onOpenPlan: () => void;
 }
 
-export function Header({ onOpenAbout, onOpenBackend, onOpenTemplates, onOpenDevOps }: HeaderProps) {
+export function Header({ onOpenAbout, onOpenBackend, onOpenTemplates, onOpenDevOps, onOpenPlan }: HeaderProps) {
   const { iacTool, setIaCTool, theme, toggleTheme, resources, setResources } = useTerraformStore();
   const [exchangeRate, setExchangeRate] = useState(16250);
   const [isRateLoading, setIsRateLoading] = useState(true);
@@ -157,6 +158,15 @@ export function Header({ onOpenAbout, onOpenBackend, onOpenTemplates, onOpenDevO
             title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
         >
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
+        </button>
+
+        <button
+          onClick={onOpenPlan}
+          className="flex items-center gap-2 text-gray-600 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+          title="Preview resource changes against a baseline"
+        >
+          <GitCompareArrows className="w-5 h-5" />
+          <span className="text-sm font-medium">Plan</span>
         </button>
 
         <button

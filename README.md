@@ -23,6 +23,7 @@ A powerful, multi-tool visual platform for generating and managing Infrastructur
 | **AI Copilot** | Describe infrastructure in natural language — DeepSeek-V3 / GPT-4o generates resources automatically |
 | **Cost Estimator** | Real-time cost breakdown with USD ↔ IDR conversion and per-resource pricing |
 | **Security Scanner** | DevSecOps static analysis — find public S3, open SSH, hardcoded secrets before deploy |
+| **Plan Preview** | Capture a baseline and preview create/update/delete changes with Terraform-style plan output |
 | **Template Library** | Pre-configured blueprints: 3-Tier Network, Hybrid Cloud, Kubernetes Stack |
 
 ## 🚀 Key Features
@@ -36,6 +37,7 @@ A powerful, multi-tool visual platform for generating and managing Infrastructur
 | 📚 **Template Library** | Start fast with 3-Tier Network, Hybrid Cloud, K8s Stack blueprints |
 | 🔄 **HCL Importer** | Reverse-engineer existing `.tf` files into visual diagrams |
 | 🔒 **DevSecOps Scanner** | Real-time static analysis — public S3, open SSH, secrets detection |
+| 🧭 **Plan Preview** | Capture a baseline and preview resource changes (create / update / delete) before applying |
 | 🧩 **Advanced Logic** | Modules, Remote State Backends, Resource Dependencies |
 | ☁️ **Multi-Cloud** | AWS, Azure, GCP, Alibaba, Huawei, K8s, VMware vSphere, Proxmox VE, Sangfor HCI |
 
@@ -54,7 +56,7 @@ A powerful, multi-tool visual platform for generating and managing Infrastructur
 - ✅ Real-time cost estimator
 - ✅ HCL reverse-engineering importer
 - ✅ DevSecOps security scanner
-- ⬜ **Live Terraform Plan Diff** — preview resource changes before applying
+- ✅ **Plan Preview** — resource-level diff against a captured baseline (client-side, no cloud calls)
 - ⬜ **GitHub Actions CI integration** — auto-Terraform plan on PR
 - ⬜ **GitLab CI / Bitbucket Pipelines export**
 - ⬜ **Terraform Cloud API integration** — remote state + runs
@@ -71,6 +73,17 @@ Browser ──▶ Nginx :8088 ──▶ Vite Dev Server / Static SPA
 
 Built entirely as a client-side SPA: no backend dependencies for core functionality.
 IaC generation, cost estimation, and security scanning run in-browser.
+
+## 🧭 Plan Preview
+
+Plan Preview shows what changed between a captured baseline and your current design before you export or apply:
+
+1. Open **Plan** in the header and choose **Capture Current Design as Baseline**.
+2. Add, edit, or remove resources on the canvas.
+3. Reopen **Plan** to see resources marked **create**, **update**, or **delete**, with attribute-level before/after values.
+4. Copy the Terraform-style plan text, copy a Markdown summary for a pull request comment, or download the plan output.
+
+The diff runs entirely in the browser. Resources are matched by Terraform address (`type.name` or `module.name`), so renaming a resource is reported as a destroy plus a create; canvas position is ignored, attribute values are compared semantically (object key order is ignored, array order is not), and resource IDs are used only to pair duplicates. No cloud providers are called and `terraform plan` is not executed, so provider-computed values and replacement/force-new decisions are not evaluated.
 
 ## 🔌 Integration Roadmap
 
