@@ -12,8 +12,8 @@ Browser SPA (React 19 + TypeScript)
   ├─ Configuration Form (resource properties)
   ├─ Code Preview (HCL / Pulumi TS / Helm YAML)
   ├─ Security Scanner (static analysis)
-  ├─ Plan Preview (baseline diff)
-  ├─ AI Copilot (DeepSeek / OpenAI)
+  ├─ Plan Preview (baseline diff + GitHub Actions export)
+  ├─ AI Copilot (DeepSeek / OpenAI + guardrails)
   └─ Zustand Store (persisted state)
 ```
 
@@ -66,6 +66,8 @@ Provider/resource schemas are defined in `src/data/providers.ts` and `src/data/t
 | `helmGenerator.ts` | Helm Chart YAML | `generateHelmFiles()` |
 | `hclParser.ts` | Reverse import | `parseHCL()` — converts existing `.tf` to resources |
 | `planDiff.ts` | Plan preview | `computePlanDiff()`, `formatPlanText()`, `formatPlanMarkdown()` |
+| `githubActionsExport.ts` | GitHub Actions export | `generatePlanWorkflow()`, `generatePlanPrSummary()`, `generatePlanExportFiles()` |
+| `copilotGuardrails.ts` | AI Copilot guardrails | `redactSecrets()`, `detectPromptInjection()`, `validateHcl()`, `evaluateUserPrompt()`, `evaluateAssistantResponse()` |
 
 All generators accept `Resource[]` + provider settings + optional backend/devops config and return `TerraformFile[]` (filename + content pairs).
 
@@ -81,6 +83,14 @@ Client-side diff between a captured baseline (the "state") and the current desig
 
 Limitations: the SPA has no provider plugins or credentials, so no provider calls are made and replacement/force-new semantics, computed attributes, and drift against real cloud state are not evaluated. The preview is a design-vs-baseline diff, not a substitute for `terraform plan` in CI.
 
+### Plan Preview → GitHub Actions export (`src/utils/githubActionsExport.ts`)
+
+- `generatePlanWorkflow(options)` renders a plan-only pull-request workflow for Terraform or OpenTofu. The workflow runs `fmt -check`, `init`, `validate`, and `plan`; writes a summary to `$GITHUB_STEP_SUMMARY`; updates a sticky PR comment with `gh pr comment --edit-last --create-if-none`; uploads `plan.txt` and `plan-summary.md`; and fails the job when the plan fails. It never runs `apply`, never uploads the binary `tfplan`, and never embeds credentials.
+- All actions are pinned to commit SHAs (`actions/checkout`, `hashicorp/setup-terraform` or `opentofu/setup-opentofu`, `actions/upload-artifact`). Options (`tool`, `version`, `workingDirectory`, `workflowPath`) are validated before interpolation so they cannot inject YAML or shell content.
+- `generatePlanPrSummary(diff, options)` combines `formatPlanMarkdown()` with workflow instructions and a note that the browser preview is static while the live plan is authoritative.
+- `generatePlanExportFiles(diff, options)` returns the workflow plus `plan-summary.md`; `PlanPreview.tsx` downloads them as a ZIP bundle and can copy the workflow or PR summary to the clipboard.
+- Fork PRs are planned but skipped for comments because the `pull_request` token is read-only. Provider/backend credentials must be supplied as repository secrets.
+
 ### Security Scanner (`src/utils/securityScanner.ts`)
 
 Static analysis on `Resource[]` returning `SecurityFinding[]`:
@@ -95,6 +105,19 @@ Natural language → resource creation via DeepSeek-V3 or OpenAI GPT-4o:
 - User describes infrastructure in plain text
 - AI returns resource definitions matching provider schemas
 - API key stored only in session (not persisted)
+- All prompts and responses pass through `copilotGuardrails.ts` before leaving the browser or changing the design
+
+### AI Copilot Guardrails (`src/utils/copilotGuardrails.ts`)
+
+Client-side, provider-agnostic checks (no backend required):
+
+- **Secret redaction** (`redactSecrets`): scans prompts, chat history, model responses, and HCL for AWS access key IDs, GitHub tokens, API keys, Slack tokens, JWTs, bearer/basic credentials, URL credentials, PEM private keys, sensitive heredocs, and literal credential assignments. Values are replaced with `[REDACTED:<kind>]`; findings expose only rule kind and count. Variable references (`var.*`, `local.*`), functions (`env(...)`), `${...}` interpolations, booleans, numbers, placeholders, and already-redacted values are preserved.
+- **Prompt injection** (`detectPromptInjection`, `evaluateUserPrompt`): high-risk patterns (instruction overrides, system-prompt or credential extraction, role/jailbreak attempts, injected chat delimiters) block the request before any provider call; medium-risk shell-command requests warn but proceed. Secret redaction runs first, so blocked prompts still store only redacted text. Blocked prompts are excluded from provider history, prior user messages are wrapped in `<user_request>` data blocks, and the system prompt appends explicit guardrail instructions (`COPILOT_GUARDRAIL_ADDENDUM`).
+- **HCL validation** (`validateHcl`): a comment/string/heredoc-aware masker plus structural scanner checks balanced `{}`/`[]`/`()`, block labels, allowed resource types (`COPILOT_HCL_RESOURCE_TYPES`), top-level expressions, hardcoded credentials, `local-exec`/`remote-exec` provisioners, and suspicious shell payloads (download-and-execute pipes, destructive `rm`, world-writable `chmod`, reverse shells, `eval`/base64 pipes). Unknown top-level blocks are warnings; high-severity findings reject the block.
+- **Response acceptance** (`evaluateAssistantResponse`): validates fenced `hcl`/`terraform`/`tf` blocks (and bare Terraform-looking fences), replaces rejected blocks with a readable notice, strips and allow-lists `[ACTION:ADD_RESOURCE:<type>]` tags against `COPILOT_RESOURCE_TYPES`, redacts secrets in the remaining prose, and returns `action: null` whenever validation fails. The UI never executes model output.
+- **UI**: `AICopilot.tsx` shows a Guardrails badge, styles guardrail notices separately, displays only redacted prompts, and uses the returned `action` to add at most one allow-listed resource.
+
+Limitations: the validator is not a complete HCL parser and does not evaluate expressions, provider schemas, or remote modules. Regex redaction can miss novel secret formats or redact an unusual non-secret assignment. Guardrails reduce risk but are not a boundary against a malicious provider; review generated configuration and use variables/secret managers for credentials.
 
 ### Visual Designer (`src/components/VisualDesigner.tsx`)
 
@@ -121,7 +144,15 @@ Security Scanner analyzes → findings displayed in SecurityReport modal
   ↓
 Plan Preview compares current resources with baselineResources → create/update/delete list + plan output
   ↓
+Plan Preview exports GitHub Actions workflow + PR summary (workflow runs a live plan in CI, never applies)
+  ↓
 User downloads code or exports as ZIP (jszip)
+```
+
+```
+AI prompt → redactSecrets + evaluateUserPrompt → (blocked? stop) → provider request
+  → evaluateAssistantResponse (HCL validation + redaction + action allow-list)
+  → optional single addResource(action) → guarded chat message
 ```
 
 ## Interfaces
@@ -193,6 +224,8 @@ Coverage thresholds (70% statements/lines/functions, 60% branches) enforced in `
 
 - Sensitive fields (passwords, tokens, API keys) are never persisted to localStorage
 - The Plan Preview baseline snapshot is persisted with the rest of the design in localStorage; it holds no provider credentials or AI keys
+- AI Copilot prompts are redacted and injection-checked before external calls; responses are redacted and HCL-validated before they can add a resource
+- Exported GitHub Actions workflows are plan-only, pin actions to commit SHAs, do not upload the binary plan file, and never embed credentials
 - CSP headers configured in `nginx.conf` restrict external resources
 - Docker container runs as non-root user (`appuser:appgroup`)
 - Healthcheck on `:8080` every 30s

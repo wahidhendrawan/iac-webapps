@@ -1,12 +1,21 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTerraformStore } from '../store';
-import { Bot, Send, X, Sparkles, Loader2, Settings, Zap } from 'lucide-react';
+import { Bot, Send, X, Sparkles, Loader2, Settings, Zap, Shield } from 'lucide-react';
 import { AISettings } from './AISettings';
 import type { ResourceType } from '../types';
+import {
+  COPILOT_GUARDRAIL_ADDENDUM,
+  evaluateAssistantResponse,
+  evaluateUserPrompt,
+  redactSecrets,
+  wrapUserMessage,
+} from '../utils/copilotGuardrails';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
+  /** Guardrail notices are styled separately and never sent to the provider. */
+  kind?: 'guardrail' | 'blocked';
 }
 
 const SHORTCUTS = [
@@ -38,19 +47,52 @@ export function AICopilot() {
   }, [messages, isTyping]);
 
   const onSend = async (text?: string) => {
-    const messageToSend = text || input;
-    if (!messageToSend.trim()) return;
+    const rawMessage = (text ?? input).trim();
+    if (!rawMessage) return;
 
-    const userMessage = messageToSend.trim();
-    setMessages(prev => [...prev, { role: 'user', content: userMessage }]);
+    // Guardrail 1: redact secrets and detect prompt injection before anything
+    // leaves the browser. Blocked prompts stay in the chat for context but are
+    // excluded from the provider history below.
+    const evaluation = evaluateUserPrompt(rawMessage);
+    const userMessage: Message =
+      evaluation.action === 'block'
+        ? { role: 'user', content: evaluation.text, kind: 'blocked' }
+        : { role: 'user', content: evaluation.text };
+    setMessages(prev => [...prev, userMessage]);
     if (!text) setInput('');
+
+    if (evaluation.action === 'block') {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        kind: 'guardrail',
+        content: 'Guardrail: I can only help design infrastructure. Requests that try to override my instructions or extract prompts/secrets are blocked. Ask me to add or modify a resource instead.',
+      }]);
+      return;
+    }
+
+    const guardrailNotes: string[] = [];
+    if (evaluation.redaction.redacted) {
+      const count = evaluation.redaction.findings.reduce((sum, finding) => sum + finding.count, 0);
+      guardrailNotes.push(`${count} secret${count === 1 ? '' : 's'} redacted before sending`);
+    }
+    if (evaluation.injection.length > 0) {
+      guardrailNotes.push('suspicious instructions ignored');
+    }
+    if (guardrailNotes.length > 0) {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        kind: 'guardrail',
+        content: `Guardrail: ${guardrailNotes.join('; ')}.`,
+      }]);
+    }
+
     setIsTyping(true);
 
     if (aiSettings.provider === 'simulation') {
         setTimeout(() => {
             let response = "I'm not sure how to do that yet. Try asking me to add a specific resource like an AWS S3 bucket.";
-            const lowerMsg = userMessage.toLowerCase();
-            
+            const lowerMsg = evaluation.text.toLowerCase();
+
             // Robust keyword matching
             const mappings: Record<string, { type: ResourceType; name: string }> = {
                 's3': { type: 'aws_s3_bucket', name: 'S3 Bucket' },
@@ -109,7 +151,18 @@ export function AICopilot() {
         Example: "[ACTION:ADD_RESOURCE:aws_s3_bucket] I've added the bucket for you."
         
         Then provide a brief explanation. 
-        Be concise and professional.`;
+        Be concise and professional.${COPILOT_GUARDRAIL_ADDENDUM}`;
+
+        // Defense in depth: exclude guardrail notices and blocked prompts, wrap
+        // prior user messages as data, and redact secrets from history again.
+        const history = messages
+            .filter(m => m.kind !== 'guardrail' && m.kind !== 'blocked')
+            .map(m => ({
+                role: m.role,
+                content: m.role === 'user'
+                    ? wrapUserMessage(redactSecrets(m.content).text)
+                    : redactSecrets(m.content).text,
+            }));
 
         const response = await fetch(endpoint, {
             method: 'POST',
@@ -121,8 +174,8 @@ export function AICopilot() {
                 model: aiSettings.provider === 'deepseek' ? 'deepseek-chat' : 'gpt-4o',
                 messages: [
                     { role: 'system', content: systemPrompt },
-                    ...messages.map(m => ({ role: m.role, content: m.content })),
-                    { role: 'user', content: userMessage }
+                    ...history,
+                    { role: 'user', content: wrapUserMessage(evaluation.text) }
                 ],
                 temperature: 0.5 // Lower temperature for more consistent formatting
             })
@@ -130,26 +183,25 @@ export function AICopilot() {
 
         if (!response.ok) throw new Error('API request failed');
         
-        const data = await response.json();
-        let aiContent = data.choices[0].message.content;
+        const data = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+        const rawContent = typeof data.choices?.[0]?.message?.content === 'string'
+            ? data.choices[0].message.content
+            : '';
 
-        // More robust action parsing using regex (case-insensitive and handles potential wrapper chars)
-        const actionRegex = /\[ACTION:ADD_RESOURCE:([a-z0-9_]+)\]/i;
-        const match = aiContent.match(actionRegex);
-        
-        if (match && match[1]) {
-            const resourceType = match[1].toLowerCase() as ResourceType;
-            // Verify if resource type is actually valid
-            const allTypes = ['aws_instance', 'aws_s3_bucket', 'azurerm_virtual_machine', 'google_compute_instance', 'vsphere_virtual_machine', 'proxmox_vm_qemu', 'alicloud_instance', 'huaweicloud_compute_instance', 'sangfor_vm', 'local_file', 'module', 'kubernetes_deployment', 'kubernetes_service'];
-            
-            if (allTypes.includes(resourceType)) {
-                addResource(resourceType);
-                // Remove the action tag from display
-                aiContent = aiContent.replace(actionRegex, '').trim();
-            }
+        if (!rawContent.trim()) {
+            setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: 'The AI provider returned an empty response. Please try again.',
+            }]);
+            return;
         }
 
-        setMessages(prev => [...prev, { role: 'assistant', content: aiContent }]);
+        // Guardrail 2: validate HCL, allow-list action tags, and redact secrets
+        // from the model response before it can touch the design or the UI.
+        const guard = evaluateAssistantResponse(rawContent);
+        if (guard.action) addResource(guard.action);
+        const safeContent = guard.content || (guard.action ? `Added ${guard.action} to your project.` : 'Done.');
+        setMessages(prev => [...prev, { role: 'assistant', content: safeContent }]);
     } catch {
         setMessages(prev => [...prev, { 
             role: 'assistant', 
@@ -185,6 +237,13 @@ export function AICopilot() {
             <div className="flex items-center gap-2 text-white">
               <Sparkles className="w-5 h-5" />
               <h3 className="font-bold">IaC Copilot</h3>
+              <span
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-500/70 text-[9px] font-bold uppercase tracking-wide"
+                title="Secrets are redacted, prompt injection is blocked, and HCL output is validated before a resource is added."
+              >
+                <Shield className="w-2.5 h-2.5" />
+                Guardrails
+              </span>
             </div>
             <div className="flex items-center gap-2">
                <button 
@@ -203,13 +262,20 @@ export function AICopilot() {
           <div ref={scrollRef} className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
             {messages.map((m, i) => (
               <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] p-3 rounded-2xl text-sm ${
-                  m.role === 'user' 
-                    ? 'bg-indigo-600 text-white rounded-br-none' 
-                    : 'bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded-bl-none'
-                }`}>
-                  {m.content}
-                </div>
+                {m.kind === 'guardrail' ? (
+                  <div className="max-w-[88%] p-3 rounded-2xl rounded-bl-none text-xs bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-900/40 text-amber-900 dark:text-amber-200 flex gap-2 whitespace-pre-wrap break-words">
+                    <Shield className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <span>{m.content}</span>
+                  </div>
+                ) : (
+                  <div className={`max-w-[80%] p-3 rounded-2xl text-sm whitespace-pre-wrap break-words ${
+                    m.role === 'user' 
+                      ? 'bg-indigo-600 text-white rounded-br-none' 
+                      : 'bg-gray-100 dark:bg-slate-800 text-gray-800 dark:text-slate-200 rounded-bl-none'
+                  }`}>
+                    {m.content}
+                  </div>
+                )}
               </div>
             ))}
             {isTyping && (
@@ -255,7 +321,7 @@ export function AICopilot() {
               </button>
             </div>
             <p className="text-[10px] text-gray-400 mt-2 text-center">
-              Copilot can add resources based on your requests.
+              Prompts are checked for secrets and injection; HCL is validated before a resource is added.
             </p>
           </div>
         </div>
