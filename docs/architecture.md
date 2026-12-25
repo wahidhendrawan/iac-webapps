@@ -12,7 +12,7 @@ Browser SPA (React 19 + TypeScript)
   ├─ Configuration Form (resource properties)
   ├─ Code Preview (HCL / Pulumi TS / Helm YAML)
   ├─ Security Scanner (static analysis)
-  ├─ Plan Preview (baseline diff + GitHub Actions export)
+  ├─ Plan Preview (baseline diff + policy check + GitHub Actions export)
   ├─ AI Copilot (DeepSeek / OpenAI + guardrails)
   └─ Zustand Store (persisted state)
 ```
@@ -66,6 +66,7 @@ Provider/resource schemas are defined in `src/data/providers.ts` and `src/data/t
 | `helmGenerator.ts` | Helm Chart YAML | `generateHelmFiles()` |
 | `hclParser.ts` | Reverse import | `parseHCL()` — converts existing `.tf` to resources |
 | `planDiff.ts` | Plan preview | `computePlanDiff()`, `formatPlanText()`, `formatPlanMarkdown()` |
+| `policyCheck.ts` | Policy-as-code | `evaluatePlan()`, `evaluatePlanDiff()`, `runPolicyCli()`, `formatPolicyReport()` |
 | `githubActionsExport.ts` | GitHub Actions export | `generatePlanWorkflow()`, `generatePlanPrSummary()`, `generatePlanExportFiles()` |
 | `copilotGuardrails.ts` | AI Copilot guardrails | `redactSecrets()`, `detectPromptInjection()`, `validateHcl()`, `evaluateUserPrompt()`, `evaluateAssistantResponse()` |
 
@@ -83,13 +84,30 @@ Client-side diff between a captured baseline (the "state") and the current desig
 
 Limitations: the SPA has no provider plugins or credentials, so no provider calls are made and replacement/force-new semantics, computed attributes, and drift against real cloud state are not evaluated. The preview is a design-vs-baseline diff, not a substitute for `terraform plan` in CI.
 
+### IaC Policy Check (`src/utils/policyCheck.ts`)
+
+A dependency-free PagerWesi-style policy engine shared by the browser preview and the CI CLI:
+
+- **Catalog** — 11 controls: `TF-SEC-001` public admin ingress, `TF-SEC-002` public S3 ACL, `TF-SEC-003` IAM wildcard actions, `TF-SEC-004` missing encryption at rest, `TF-SEC-005` public non-admin ingress, `TF-SEC-006` explicit IMDSv1, `TF-SEC-007` privileged containers, `TF-SEC-008` destroy/replace, `TF-SEC-009` GCP public IP, `TF-SEC-010` exposed Kubernetes service, `TF-SEC-011` host namespaces. Each has a default severity and remediation.
+- **Policy document** — `version: 1`, `fail_on` (default `["critical"]`), `exclude_resources` globs matched against address or type, and per-control `{ enabled, severity }` overrides. Unknown fields, unknown control ids, invalid severities and over-long patterns are rejected.
+- **Plan evaluation** — `evaluatePlan()` validates Terraform `terraform show -json tfplan` shapes (`resource_changes[].change.actions/before/after`), classifies changes as create/update/replace/delete/no-op, skips no-op changes and deletions for security rules (only `TF-SEC-008` applies to deletes), applies exclusions, and returns sorted findings plus per-control and plan summaries. Malformed plans/policies throw `PolicyInputError`.
+- **Design evaluation** — `evaluatePlanDiff(diff)` maps Plan Preview changes onto plan JSON semantics; `evaluateDesignResources()` treats resources as planned creates. `PlanPreview.tsx` renders the resulting findings and pass/blocking badge.
+- **Formatters** — Markdown (escaped table for PR comments/job summaries), plain text and JSON. Untrusted values from plan data are control-character stripped and length-bounded before rendering.
+- **CLI runner** — `runPolicyCli(argv, io)` injects file/stdio I/O so the same implementation runs in tests and Node. Exit codes: `0` pass, `1` blocking finding, `2` usage/input error. Bounds: plan ≤ 50 MiB, policy ≤ 1 MiB, ≤ 10,000 resource changes, ≤ 100 exclusions.
+- **Browser/Node sharing** — `policyCheck.ts` has no runtime imports. `scripts/policy-check.mjs` imports it directly under Node 24+ (built-in TypeScript type stripping), and `generatePolicyScript()` embeds the same source plus a small `node:fs` entrypoint into `scripts/iac-policy-check.mts` for exported CI bundles.
+
+Limitations: heuristics only; no module resolution, provider-default evaluation, expression evaluation, or account-level defaults. S3 encryption is detected inline or via a companion `aws_s3_bucket_server_side_encryption_configuration`; other equivalent patterns may be reported. The live plan and `iac-policy.json` are authoritative over the browser preview.
+
 ### Plan Preview → GitHub Actions export (`src/utils/githubActionsExport.ts`)
 
-- `generatePlanWorkflow(options)` renders a plan-only pull-request workflow for Terraform or OpenTofu. The workflow runs `fmt -check`, `init`, `validate`, and `plan`; writes a summary to `$GITHUB_STEP_SUMMARY`; updates a sticky PR comment with `gh pr comment --edit-last --create-if-none`; uploads `plan.txt` and `plan-summary.md`; and fails the job when the plan fails. It never runs `apply`, never uploads the binary `tfplan`, and never embeds credentials.
-- All actions are pinned to commit SHAs (`actions/checkout`, `hashicorp/setup-terraform` or `opentofu/setup-opentofu`, `actions/upload-artifact`). Options (`tool`, `version`, `workingDirectory`, `workflowPath`) are validated before interpolation so they cannot inject YAML or shell content.
-- `generatePlanPrSummary(diff, options)` combines `formatPlanMarkdown()` with workflow instructions and a note that the browser preview is static while the live plan is authoritative.
-- `generatePlanExportFiles(diff, options)` returns the workflow plus `plan-summary.md`; `PlanPreview.tsx` downloads them as a ZIP bundle and can copy the workflow or PR summary to the clipboard.
+- `generatePlanWorkflow(options)` renders a plan-only pull-request workflow for Terraform or OpenTofu. The workflow runs `fmt -check`, `init`, `validate`, and `plan`; renders `terraform show -json tfplan > plan.json`; runs the bundled policy check (default `policy: true`) and writes `policy-report.md`; writes a combined summary to `$GITHUB_STEP_SUMMARY`; updates a sticky PR comment with `gh pr comment --edit-last --create-if-none`; uploads `plan.txt`, `plan-summary.md`, and `policy-report.md`; and fails the job when the plan fails, plan JSON cannot be rendered, or the policy check fails. It never runs `apply`, never uploads the binary `tfplan` or `plan.json`, and never embeds credentials.
+- All actions are pinned to commit SHAs (`actions/checkout`, `hashicorp/setup-terraform` or `opentofu/setup-opentofu`, `actions/setup-node` for the policy CLI, `actions/upload-artifact`). Options (`tool`, `version`, `workingDirectory`, `workflowPath`, `policy`) are validated before interpolation so they cannot inject YAML or shell content.
+- The policy step runs from the working directory but resolves the script and policy from `$GITHUB_WORKSPACE`, so subdirectory configurations work. `policy: false` restores the plan-only workflow without the policy gate.
+- `generatePlanPrSummary(diff, options)` combines `formatPlanMarkdown()`, the design-time policy preview (`formatPolicyMarkdown(evaluatePlanDiff(diff, DEFAULT_POLICY))`), and workflow instructions, noting that the browser preview is static while the live plan is authoritative.
+- `generatePlanExportFiles(diff, options)` returns the workflow, `plan-summary.md`, `scripts/iac-policy-check.mts`, and `iac-policy.json`; `PlanPreview.tsx` downloads them as a ZIP bundle and can copy the workflow or PR summary to the clipboard.
+- `generatePolicyScript()` embeds `src/utils/policyCheck.ts` verbatim with a Node `node:fs` entrypoint; `generateDefaultPolicyFile()` serializes `DEFAULT_POLICY` and is kept in sync with the repository's `iac-policy.json` by tests.
 - Fork PRs are planned but skipped for comments because the `pull_request` token is read-only. Provider/backend credentials must be supplied as repository secrets.
+- `.github/workflows/iac-policy.yml` is the repository self-test: it runs a live Terraform and OpenTofu plan on `examples/iac-policy-demo` (provider-free `terraform_data`), converts it to plan JSON, and runs the policy CLI, plus a fixtures job asserting the non-compliant plan exits `1` and the compliant plan exits `0`.
 
 ### Security Scanner (`src/utils/securityScanner.ts`)
 
@@ -144,7 +162,9 @@ Security Scanner analyzes → findings displayed in SecurityReport modal
   ↓
 Plan Preview compares current resources with baselineResources → create/update/delete list + plan output
   ↓
-Plan Preview exports GitHub Actions workflow + PR summary (workflow runs a live plan in CI, never applies)
+Plan Preview evaluates policy findings → downloadable CI bundle (workflow + plan summary + policy script + policy config)
+  ↓
+CI workflow runs a live plan (never applies), renders plan JSON, runs the policy gate, and comments on the PR
   ↓
 User downloads code or exports as ZIP (jszip)
 ```
@@ -165,7 +185,7 @@ AI prompt → redactSecrets + evaluateUserPrompt → (blocked? stop) → provide
 - `ConfigurationForm.tsx` — property editor for selected resource
 - `CodePreview.tsx` — tabbed code viewer with syntax highlighting (react-syntax-highlighter)
 - `SecurityReport.tsx` — scanner findings modal
-- `PlanPreview.tsx` — baseline capture, change summary, plan output, copy/download
+- `PlanPreview.tsx` — baseline capture, change summary, plan output, policy findings/pass badge, copy/download
 - `AICopilot.tsx` — chat interface for AI-assisted design
 - `TemplateGallery.tsx` — pre-built infrastructure blueprints
 - `BackendSettings.tsx` — remote state backend config
@@ -201,6 +221,11 @@ npm run test         # vitest run
 npm run test:watch   # vitest watch
 npm run coverage     # vitest run --coverage
 
+# Policy CLI (Node.js 24+)
+terraform -chdir=examples/iac-policy-demo plan -out=tfplan
+terraform -chdir=examples/iac-policy-demo show -json tfplan > examples/iac-policy-demo/plan.json
+node scripts/policy-check.mjs --plan examples/iac-policy-demo/plan.json --policy iac-policy.json
+
 # Preview production build
 npm run preview      # http://localhost:4173
 
@@ -216,16 +241,18 @@ Coverage thresholds (70% statements/lines/functions, 60% branches) enforced in `
 2. **Add a provider**: Extend `ProviderType`, add provider config to `PROVIDERS` array, implement any provider-specific fields
 3. **Add IaC generator**: Create new generator in `src/utils/`, integrate into `CodePreview.tsx` switch on `iacTool`
 4. **Add security rule**: Extend `scanResources()` in `securityScanner.ts` with new check returning `SecurityFinding`
-5. **Add template**: Define in `src/data/templates.ts:ARCHITECTURE_TEMPLATES` with resource list
-6. **Add AI provider**: Extend `AIProvider` type, add API integration in `AICopilot.tsx`
-7. **Add plan output format**: Extend `src/utils/planDiff.ts` alongside `formatPlanText()` / `formatPlanMarkdown()`
+5. **Add policy control**: Add a `PolicyControlInfo` entry and evaluator in `src/utils/policyCheck.ts`; update the README control table and tests
+6. **Add template**: Define in `src/data/templates.ts:ARCHITECTURE_TEMPLATES` with resource list
+7. **Add AI provider**: Extend `AIProvider` type, add API integration in `AICopilot.tsx`
+8. **Add plan output format**: Extend `src/utils/planDiff.ts` alongside `formatPlanText()` / `formatPlanMarkdown()`
 
 ## Security Notes
 
 - Sensitive fields (passwords, tokens, API keys) are never persisted to localStorage
 - The Plan Preview baseline snapshot is persisted with the rest of the design in localStorage; it holds no provider credentials or AI keys
 - AI Copilot prompts are redacted and injection-checked before external calls; responses are redacted and HCL-validated before they can add a resource
-- Exported GitHub Actions workflows are plan-only, pin actions to commit SHAs, do not upload the binary plan file, and never embed credentials
+- Exported GitHub Actions workflows are plan-only, pin actions to commit SHAs, do not upload the binary plan file or plan JSON, and never embed credentials
+- Policy checks run on local plan JSON with no network access; untrusted plan values are sanitized and size-bounded, and policy files are validated before evaluation
 - CSP headers configured in `nginx.conf` restrict external resources
 - Docker container runs as non-root user (`appuser:appgroup`)
 - Healthcheck on `:8080` every 30s

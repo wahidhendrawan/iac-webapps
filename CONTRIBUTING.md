@@ -4,7 +4,7 @@ Thanks for helping improve IaC WebApps. By participating, you agree to follow th
 
 ## Local setup
 
-Requirements: Node.js 20 or later, npm 10 or later, and Git. Docker is optional for testing the production container.
+Requirements: Node.js 20 or later, npm 10 or later, and Git. Docker is optional for testing the production container. The policy CLI (`scripts/policy-check.mjs`) and the live-plan self-test use Node.js 24 or later, which runs the TypeScript policy module with built-in type stripping.
 
 1. Fork the repository and clone your fork.
 2. Create a focused branch, such as `feat/hcl-validation` or `fix/security-scan`.
@@ -22,9 +22,12 @@ npm run lint
 npm test
 npm run coverage
 npm run build
+
+# Policy CLI smoke check (Node.js 24+)
+node scripts/policy-check.mjs --plan examples/plans/compliant-plan.json --policy iac-policy.json
 ```
 
-Add or update focused tests for changed behavior. Coverage is enforced for the security utility modules; do not lower a threshold without a clear justification.
+Add or update focused tests for changed behavior. Coverage is enforced for the security, plan, export, and policy utility modules; do not lower a threshold without a clear justification. When changing a policy control, update the README control table, the policy fixtures, and the self-test workflow expectations together.
 
 Keep TypeScript strict, follow existing React component and utility patterns, and avoid unrelated formatting or refactoring. Use PascalCase for components, camelCase for functions and variables, and descriptive names for resources and configuration fields.
 

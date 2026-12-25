@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "fail_on": [
+    "critical"
+  ],
+  "exclude_resources": [],
+  "controls": {}
+}

@@ -23,6 +23,8 @@ You should get a first reply within 7 days. Fixed issues are credited in the rel
 - Generated Terraform/OpenTofu, Pulumi or Helm code that lets crafted input inject or break out of a value
 - XSS, or leakage of API keys and provider credentials from the browser
 - Weaknesses in the shipped nginx configuration (CSP, headers)
+- Policy check or generated CI script weaknesses: injection into Markdown/PR comments or shell from untrusted plan values, unbounded plan/policy parsing, or writing outside the requested `--output` path
+- Exported GitHub Actions workflow weaknesses that could lead to credential exposure, unintended `apply`, or unsafe pull-request triggers
 
 ## Out of scope
 
