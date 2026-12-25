@@ -108,7 +108,7 @@ export function About({ onClose }: AboutProps) {
               <div className="text-white text-lg">
                 Created by{" "}
                 <a 
-                  href="https://wahidhendrawan.onrender.com/" 
+                  href="https://wahidhendrawan.id/" 
                   target="_blank" 
                   rel="noopener noreferrer"
                   className="text-indigo-400 hover:text-indigo-300 font-bold transition-colors"
