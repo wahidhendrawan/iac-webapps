@@ -1,0 +1,88 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.3",
+  "resource_changes": [
+    {
+      "address": "aws_s3_bucket.public_logs",
+      "type": "aws_s3_bucket",
+      "name": "public_logs",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "bucket": "example-public-logs",
+          "acl": "public-read"
+        }
+      }
+    },
+    {
+      "address": "aws_security_group.web",
+      "type": "aws_security_group",
+      "name": "web",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "name": "web",
+          "ingress": [
+            {
+              "from_port": 22,
+              "to_port": 22,
+              "protocol": "tcp",
+              "cidr_blocks": ["0.0.0.0/0"]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_instance.web",
+      "type": "aws_instance",
+      "name": "web",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "instance_type": "t3.micro",
+          "metadata_options": [
+            {
+              "http_tokens": "optional"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "address": "aws_ebs_volume.data",
+      "type": "aws_ebs_volume",
+      "name": "data",
+      "change": {
+        "actions": ["create"],
+        "before": null,
+        "after": {
+          "size": 20,
+          "encrypted": false
+        }
+      }
+    },
+    {
+      "address": "aws_instance.legacy",
+      "type": "aws_instance",
+      "name": "legacy",
+      "change": {
+        "actions": ["delete", "create"],
+        "before": {
+          "instance_type": "t2.micro"
+        },
+        "after": {
+          "instance_type": "t3.micro",
+          "metadata_options": [
+            {
+              "http_tokens": "required"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

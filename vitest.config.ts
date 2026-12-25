@@ -16,6 +16,7 @@ export default defineConfig({
         'src/utils/planDiff.ts',
         'src/utils/copilotGuardrails.ts',
         'src/utils/githubActionsExport.ts',
+        'src/utils/policyCheck.ts',
       ],
       thresholds: {
         perFile: true,

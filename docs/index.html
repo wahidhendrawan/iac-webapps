@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>IaC WebApps — Visual Infrastructure as Code Designer</title>
-<meta name="description" content="Visual multi-tool platform for generating Terraform, OpenTofu, Pulumi, and Helm code with drag-and-drop design, cost estimation, and AI assistance.">
+<meta name="description" content="Visual multi-tool platform for generating Terraform, OpenTofu, Pulumi, and Helm code with drag-and-drop design, cost estimation, AI assistance, and PagerWesi-style policy checks.">
 <style>
   :root {
     --bg: #0b1020; --card: #121a33; --text: #e6e9f5; --muted: #9aa4c4;
@@ -97,6 +97,7 @@
       <div class="card"><h3>Architecture Templates</h3><p>Pre-configured blueprints — 3-Tier Network, Hybrid Cloud, Kubernetes Stack.</p></div>
       <div class="card"><h3>Security Scanner</h3><p>Static analysis flags misconfigurations (public S3 buckets, open SSH ports) before deploy.</p></div>
       <div class="card"><h3>Plan Preview</h3><p>Capture a baseline and preview create, update, and delete changes — then export a plan-only GitHub Actions workflow and PR summary.</p></div>
+      <div class="card"><h3>Policy Check</h3><p>PagerWesi-style controls flag public S3, open SSH/RDP, wildcard IAM, unencrypted volumes, privileged containers, and destructive changes. The exported CI workflow gates the live plan JSON.</p></div>
       <div class="card"><h3>HCL Importer</h3><p>Reverse-engineer existing Terraform <code>.tf</code> files into visual diagrams instantly.</p></div>
       <div class="card"><h3>Advanced Logic</h3><p>Modules, remote state backends, and resource dependency chains.</p></div>
     </div>
@@ -117,7 +118,7 @@
     <pre><code>git clone https://github.com/wahidhendrawan/iac-webapps.git
 cd iac-webapps
 docker compose up -d --build</code></pre>
-    <p style="color:var(--muted); font-size:0.9rem;">Open <code>http://localhost:8088</code>. Alternatively run with Node.js 20+ and <code>npm install && npm run dev</code>.</p>
+    <p style="color:var(--muted); font-size:0.9rem;">Open <code>http://localhost:8088</code>. Alternatively run with Node.js 20+ and <code>npm install && npm run dev</code>. The policy CLI and live-plan self-test use Node.js 24+.</p>
   </section>
 
   <section>
@@ -126,6 +127,7 @@ docker compose up -d --build</code></pre>
       <span class="tag">React 19</span><span class="tag">TypeScript</span><span class="tag">@xyflow/react</span>
       <span class="tag">Zustand</span><span class="tag">Tailwind CSS</span><span class="tag">DeepSeek API</span>
       <span class="tag">OpenAI API</span><span class="tag">Vite</span><span class="tag">Docker</span>
+      <span class="tag">Policy CLI (Node 24)</span><span class="tag">Terraform / OpenTofu</span>
     </div>
   </section>
 

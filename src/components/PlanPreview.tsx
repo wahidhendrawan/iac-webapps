@@ -9,11 +9,15 @@ import {
 import type { AttributeChange, PlanAction, PlanTool, ResourceChange } from '../utils/planDiff';
 import JSZip from 'jszip';
 import {
+  POLICY_FILE_PATH,
+  POLICY_SCRIPT_PATH,
   PLAN_WORKFLOW_PATH,
   generatePlanExportFiles,
   generatePlanPrSummary,
   generatePlanWorkflow,
 } from '../utils/githubActionsExport';
+import { DEFAULT_POLICY, evaluatePlanDiff } from '../utils/policyCheck';
+import type { PolicyFinding, PolicySeverity } from '../utils/policyCheck';
 import {
   Camera,
   CheckCircle2,
@@ -41,6 +45,34 @@ const ACTION_STYLES: Record<PlanAction, { label: string; badge: string; icon: El
   update: { label: 'update', badge: 'bg-amber-100 text-amber-800', icon: PencilLine },
   delete: { label: 'delete', badge: 'bg-red-100 text-red-800', icon: MinusCircle },
 };
+
+const POLICY_SEVERITY_STYLES: Record<PolicySeverity, string> = {
+  critical: 'bg-red-100 text-red-800',
+  high: 'bg-orange-100 text-orange-800',
+  medium: 'bg-amber-100 text-amber-800',
+  low: 'bg-slate-100 text-slate-700',
+};
+
+function PolicyFindingCard({ finding }: { finding: PolicyFinding }) {
+  return (
+    <div className="border border-gray-100 bg-white rounded-xl p-4">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <span
+          className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase ${POLICY_SEVERITY_STYLES[finding.severity]}`}
+        >
+          {finding.severity}
+        </span>
+        <code className="text-xs font-bold text-gray-700">{finding.controlId}</code>
+        <code className="text-xs text-gray-500 break-all">{finding.resource}</code>
+      </div>
+      <p className="text-sm font-semibold text-gray-900">{finding.title}</p>
+      <p className="text-xs text-gray-600 mt-1">{finding.message}</p>
+      <p className="text-xs text-gray-500 mt-2">
+        <span className="font-semibold">Remediation:</span> {finding.remediation}
+      </p>
+    </div>
+  );
+}
 
 function AttributeDiff({ action, attribute }: { action: PlanAction; attribute: AttributeChange }) {
   const { key, before, after } = attribute;
@@ -109,6 +141,7 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
     () => (isTerraformTool ? generatePlanWorkflow({ tool }) : ''),
     [isTerraformTool, tool],
   );
+  const policyReport = useMemo(() => evaluatePlanDiff(diff, DEFAULT_POLICY), [diff]);
 
   const handleCopy = async (text: string, kind: 'plan' | 'markdown' | 'workflow') => {
     try {
@@ -194,6 +227,64 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
             )}
           </div>
         </div>
+
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider">Policy check</h3>
+            <span
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                policyReport.passed ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+              }`}
+            >
+              {policyReport.passed
+                ? <CheckCircle2 className="w-3.5 h-3.5" />
+                : <X className="w-3.5 h-3.5" />}
+              {policyReport.passed ? 'Passed' : `${policyReport.summary.blocking} blocking`}
+            </span>
+          </div>
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <p className="text-xs text-slate-600">
+              {policyReport.summary.checkedControls} PagerWesi-style controls check the planned changes; findings that match{' '}
+              <code>fail_on</code> ({policyReport.failOn.join(', ') || 'nothing'}) fail the CI gate. The exported workflow
+              runs the same rules against the live plan JSON using <code>{POLICY_FILE_PATH}</code>.
+            </p>
+            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
+              <span className="px-2 py-0.5 rounded bg-red-50 text-red-700">
+                Critical {policyReport.summary.critical}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-700">
+                High {policyReport.summary.high}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-700">
+                Medium {policyReport.summary.medium}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                Low {policyReport.summary.low}
+              </span>
+            </div>
+            {policyReport.findings.length === 0 ? (
+              <div className="flex items-center gap-2 text-sm text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
+                <span>No policy findings for the planned changes.</span>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {policyReport.findings.map((finding, index) => (
+                  <PolicyFindingCard
+                    key={`${finding.controlId}:${finding.resource}:${index}`}
+                    finding={finding}
+                  />
+                ))}
+              </div>
+            )}
+            <p className="text-[11px] text-slate-500">
+              {baselineResources === null
+                ? 'No baseline is captured yet, so every current resource is treated as a planned create.'
+                : 'Scoped to the planned changes against the captured baseline.'}{' '}
+              The live CI plan is authoritative for provider-computed values, drift, and replacements.
+            </p>
+          </div>
+        </section>
 
         {baselineResources === null ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
@@ -298,12 +389,14 @@ export function PlanPreview({ onClose }: PlanPreviewProps) {
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-2">
                 <p>
                   Export a plan-only pull request workflow at <code>{PLAN_WORKFLOW_PATH}</code> together with a
-                  ready-to-paste plan summary. The workflow runs fmt, init, validate, and plan, updates a sticky PR
-                  comment and the job summary, uploads the text output, and <strong>never applies changes</strong>.
+                  ready-to-paste plan summary. The workflow runs fmt, init, validate, plan, and the bundled policy
+                  check, updates a sticky PR comment and the job summary, uploads the text output, and{' '}
+                  <strong>never applies changes</strong>.
                 </p>
                 <p>
-                  Actions are pinned to commit SHAs. The bundle contains the workflow and <code>plan-summary.md</code>;
-                  the PR summary above is the static design-vs-baseline preview.
+                  Actions are pinned to commit SHAs. The bundle contains the workflow, <code>plan-summary.md</code>,{' '}
+                  <code>{POLICY_SCRIPT_PATH}</code>, and <code>{POLICY_FILE_PATH}</code>; the PR summary above is the
+                  static design-vs-baseline preview and the live plan's <code>plan.json</code> is not uploaded.
                 </p>
                 {ciError && <p className="text-red-600 font-semibold">{ciError}</p>}
               </div>

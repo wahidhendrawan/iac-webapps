@@ -1,0 +1,149 @@
+name: IaC Policy Self-Test
+
+# Exercises the live Terraform/OpenTofu plan → plan JSON → policy gate path
+# used by the workflow exported from Plan Preview. The demo configuration uses
+# the built-in terraform_data resource, so it plans offline without providers,
+# cloud credentials, or network access to cloud APIs. No apply is ever run.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/iac-policy-demo/**"
+      - "examples/plans/**"
+      - "scripts/policy-check.mjs"
+      - "src/utils/policyCheck.ts"
+      - "src/utils/githubActionsExport.ts"
+      - "iac-policy.json"
+      - ".github/workflows/iac-policy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "examples/iac-policy-demo/**"
+      - "examples/plans/**"
+      - "scripts/policy-check.mjs"
+      - "src/utils/policyCheck.ts"
+      - "src/utils/githubActionsExport.ts"
+      - "iac-policy.json"
+      - ".github/workflows/iac-policy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-plan:
+    name: Live ${{ matrix.tool }} plan + policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tool: Terraform
+            cli: terraform
+            version: 1.17.3
+          - tool: OpenTofu
+            cli: tofu
+            version: 1.13.13
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Terraform
+        if: matrix.cli == 'terraform'
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ matrix.version }}
+          terraform_wrapper: false
+      - name: Setup OpenTofu
+        if: matrix.cli == 'tofu'
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ matrix.version }}
+          tofu_wrapper: false
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Run live plan on the demo configuration
+        working-directory: examples/iac-policy-demo
+        env:
+          TF_IN_AUTOMATION: "true"
+          TF_INPUT: "0"
+        run: |
+          set -euo pipefail
+          ${{ matrix.cli }} fmt -check -recursive
+          ${{ matrix.cli }} init -input=false -no-color
+          ${{ matrix.cli }} validate -no-color
+          ${{ matrix.cli }} plan -input=false -no-color -out=tfplan
+          ${{ matrix.cli }} show -json tfplan > plan.json
+      - name: Evaluate policy on the live plan
+        run: |
+          set -euo pipefail
+          node scripts/policy-check.mjs \
+            --plan examples/iac-policy-demo/plan.json \
+            --policy iac-policy.json \
+            --format markdown \
+            --output policy-report.md
+      - name: Upload policy report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ matrix.cli }}-live-plan-policy-report
+          path: policy-report.md
+          if-no-files-found: warn
+
+  fixtures:
+    name: Policy CLI fixtures
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Block a non-compliant plan
+        run: |
+          set -euo pipefail
+          set +e
+          node scripts/policy-check.mjs \
+            --plan examples/plans/noncompliant-plan.json \
+            --policy iac-policy.json \
+            --format json \
+            --output policy-fail.json > policy-fail.stdout
+          status=$?
+          set -e
+          cat policy-fail.stdout
+          if [ "$status" -ne 1 ]; then
+            echo "::error::Expected exit code 1 for the non-compliant plan, got $status"
+            exit 1
+          fi
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const report = JSON.parse(readFileSync("policy-fail.json", "utf8"));
+            if (report.passed !== false || report.summary.blocking < 1 || report.summary.critical < 1) {
+              console.error("Expected critical blocking findings in the policy report");
+              process.exit(1);
+            }
+          '
+      - name: Allow a compliant plan
+        run: |
+          set -euo pipefail
+          node scripts/policy-check.mjs \
+            --plan examples/plans/compliant-plan.json \
+            --policy iac-policy.json \
+            --format markdown \
+            --output policy-pass.md
+          grep -q '\*\*Result:\*\* PASS' policy-pass.md
+      - name: Upload fixture reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: policy-fixtures
+          path: |
+            policy-fail.json
+            policy-fail.stdout
+            policy-pass.md
+          if-no-files-found: warn

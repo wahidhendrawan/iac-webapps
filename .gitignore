@@ -23,3 +23,11 @@ coverage
 *.njsproj
 *.sln
 *.sw?
+
+# Terraform / policy demo artifacts
+.terraform/
+*.tfstate
+*.tfstate.*
+tfplan
+plan.json
+policy-report.md
